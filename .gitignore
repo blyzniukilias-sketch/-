@@ -1,0 +1,798 @@
+--// FunnyHub FULL (Studio / your own game)
+--// Main window (bigger) + Teleport window + Player list teleport
+--// Stone Mode + Stable Flight + Noclip + Speed x3 + Super Jump + ESP (Highlight rainbow)
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local pg = player:WaitForChild("PlayerGui", 10)
+if not pg then
+	warn("[FunnyHub] PlayerGui not found. Use LocalScript in StarterPlayerScripts.")
+	return
+end
+
+-- cleanup previous UI
+local old = pg:FindFirstChild("FunnyHubUI")
+if old then old:Destroy() end
+
+-- ===== Helpers =====
+local function getChar()
+	return player.Character or player.CharacterAdded:Wait()
+end
+
+local function getHumHRP()
+	local ch = getChar()
+	local hum = ch:FindFirstChildOfClass("Humanoid") or ch:WaitForChild("Humanoid")
+	local hrp = ch:FindFirstChild("HumanoidRootPart") or ch:WaitForChild("HumanoidRootPart")
+	return ch, hum, hrp
+end
+
+local function forParts(ch, fn)
+	for _, d in ipairs(ch:GetDescendants()) do
+		if d:IsA("BasePart") then
+			fn(d)
+		end
+	end
+end
+
+local function snapshotCharacter(ch)
+	local snap = {}
+	forParts(ch, function(p)
+		snap[p] = {
+			Anchored = p.Anchored,
+			CanCollide = p.CanCollide,
+		}
+	end)
+	return snap
+end
+
+local function restoreCharacter(snap)
+	for part, state in pairs(snap or {}) do
+		if part and part.Parent and state then
+			part.Anchored = state.Anchored
+			part.CanCollide = state.CanCollide
+		end
+	end
+end
+
+local function safeTeleportToPlayer(targetPlayer)
+	local myChar = player.Character
+	local targetChar = targetPlayer and targetPlayer.Character
+	if not myChar or not targetChar then return end
+	local myHRP = myChar:FindFirstChild("HumanoidRootPart")
+	local tHRP = targetChar:FindFirstChild("HumanoidRootPart")
+	if not myHRP or not tHRP then return end
+	myHRP.CFrame = tHRP.CFrame * CFrame.new(0, 3, -3)
+end
+
+-- ===== UI root =====
+local gui = Instance.new("ScreenGui")
+gui.Name = "FunnyHubUI"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = pg
+
+local function round(obj, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = obj
+end
+
+local function makeBtn(text)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, 0, 0, 46)
+	b.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+	b.BorderSizePixel = 0
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 15
+	b.TextColor3 = Color3.fromRGB(235, 235, 235)
+	b.Text = text
+	round(b, 10)
+	return b
+end
+
+local function makeWindow(name, size, pos, titleText)
+	local w = Instance.new("Frame")
+	w.Name = name
+	w.Size = size
+	w.Position = pos
+	w.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+	w.BorderSizePixel = 0
+	w.Visible = false
+	w.Parent = gui
+	round(w, 14)
+
+	local top = Instance.new("Frame")
+	top.Name = "TopBar"
+	top.Size = UDim2.new(1, 0, 0, 44)
+	top.BackgroundColor3 = Color3.fromRGB(26, 26, 26)
+	top.BorderSizePixel = 0
+	top.Parent = w
+	round(top, 14)
+
+	local title = Instance.new("TextLabel")
+	title.BackgroundTransparency = 1
+	title.Position = UDim2.new(0, 14, 0, 8)
+	title.Size = UDim2.new(1, -90, 0, 28)
+	title.Font = Enum.Font.GothamBold
+	title.TextSize = 18
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Text = titleText
+	title.TextColor3 = Color3.fromRGB(240, 240, 240)
+	title.Parent = top
+
+	local close = Instance.new("TextButton")
+	close.Size = UDim2.new(0, 36, 0, 28)
+	close.Position = UDim2.new(1, -50, 0, 8)
+	close.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+	close.BorderSizePixel = 0
+	close.Text = "X"
+	close.Font = Enum.Font.GothamBold
+	close.TextSize = 14
+	close.TextColor3 = Color3.fromRGB(230, 230, 230)
+	close.Parent = top
+	round(close, 8)
+
+	-- drag behavior
+	do
+		local dragging = false
+		local dragStart, startPos
+
+		local function clamp()
+			local cam = workspace.CurrentCamera
+			if not cam then return end
+			local vp = cam.ViewportSize
+			local margin = 6
+			local x = w.Position.X.Offset
+			local y = w.Position.Y.Offset
+			local ww = w.AbsoluteSize.X
+			local wh = w.AbsoluteSize.Y
+			x = math.clamp(x, margin, vp.X - ww - margin)
+			y = math.clamp(y, margin, vp.Y - wh - margin)
+			w.Position = UDim2.new(0, x, 0, y)
+		end
+
+		top.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1
+				or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				dragStart = input.Position
+				startPos = w.Position
+				input.Changed:Connect(function()
+					if input.UserInputState == Enum.UserInputState.End then
+						dragging = false
+						clamp()
+					end
+				end)
+			end
+		end)
+
+		UIS.InputChanged:Connect(function(input)
+			if not dragging then return end
+			if input.UserInputType == Enum.UserInputType.MouseMovement
+				or input.UserInputType == Enum.UserInputType.Touch then
+				local delta = input.Position - dragStart
+				w.Position = UDim2.new(0, startPos.X.Offset + delta.X, 0, startPos.Y.Offset + delta.Y)
+				clamp()
+			end
+		end)
+
+		task.defer(clamp)
+	end
+
+	close.MouseButton1Click:Connect(function()
+		w.Visible = false
+	end)
+
+	return w
+end
+
+-- floating button
+local floatBtn = Instance.new("TextButton")
+floatBtn.Name = "FloatButton"
+floatBtn.Size = UDim2.new(0, 56, 0, 56)
+floatBtn.Position = UDim2.new(0, 70, 0, 130)
+floatBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+floatBtn.BorderSizePixel = 0
+floatBtn.Text = "🍌"
+floatBtn.TextSize = 26
+floatBtn.TextColor3 = Color3.fromRGB(240, 240, 240)
+floatBtn.Parent = gui
+round(floatBtn, 12)
+
+-- drag float button
+do
+	local dragging = false
+	local dragStart, startPos
+
+	local function clamp()
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		local vp = cam.ViewportSize
+		local margin = 6
+		local x = floatBtn.Position.X.Offset
+		local y = floatBtn.Position.Y.Offset
+		x = math.clamp(x, margin, vp.X - floatBtn.AbsoluteSize.X - margin)
+		y = math.clamp(y, margin, vp.Y - floatBtn.AbsoluteSize.Y - margin)
+		floatBtn.Position = UDim2.new(0, x, 0, y)
+	end
+
+	floatBtn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = floatBtn.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					clamp()
+				end
+			end)
+		end
+	end)
+
+	UIS.InputChanged:Connect(function(input)
+		if not dragging then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch then
+			local delta = input.Position - dragStart
+			floatBtn.Position = UDim2.new(0, startPos.X.Offset + delta.X, 0, startPos.Y.Offset + delta.Y)
+			clamp()
+		end
+	end)
+
+	task.defer(clamp)
+end
+
+-- ===== MAIN window (BIGGER) =====
+local mainWin = Instance.new("Frame")
+mainWin.Name = "MainWindow"
+mainWin.Size = UDim2.new(0, 420, 0, 520) -- bigger so buttons fit
+mainWin.Position = UDim2.new(0.5, -210, 0.5, -260)
+mainWin.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+mainWin.BorderSizePixel = 0
+mainWin.Visible = false
+mainWin.Parent = gui
+round(mainWin, 14)
+
+local topBar = Instance.new("Frame")
+topBar.Name = "TopBar"
+topBar.Size = UDim2.new(1, 0, 0, 44)
+topBar.BackgroundColor3 = Color3.fromRGB(26, 26, 26)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainWin
+round(topBar, 14)
+
+local mainTitle = Instance.new("TextLabel")
+mainTitle.BackgroundTransparency = 1
+mainTitle.Position = UDim2.new(0, 14, 0, 8)
+mainTitle.Size = UDim2.new(1, -90, 0, 28)
+mainTitle.Font = Enum.Font.GothamBold
+mainTitle.TextSize = 18
+mainTitle.TextXAlignment = Enum.TextXAlignment.Left
+mainTitle.Text = "Funny Hub"
+mainTitle.TextColor3 = Color3.fromRGB(240, 240, 240)
+mainTitle.Parent = topBar
+
+local mainClose = Instance.new("TextButton")
+mainClose.Size = UDim2.new(0, 36, 0, 28)
+mainClose.Position = UDim2.new(1, -50, 0, 8)
+mainClose.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+mainClose.BorderSizePixel = 0
+mainClose.Text = "X"
+mainClose.Font = Enum.Font.GothamBold
+mainClose.TextSize = 14
+mainClose.TextColor3 = Color3.fromRGB(230, 230, 230)
+mainClose.Parent = topBar
+round(mainClose, 8)
+
+local hint = Instance.new("TextLabel")
+hint.BackgroundTransparency = 1
+hint.Position = UDim2.new(0, 14, 0, 52)
+hint.Size = UDim2.new(1, -28, 0, 18)
+hint.Font = Enum.Font.Gotham
+hint.TextSize = 12
+hint.TextXAlignment = Enum.TextXAlignment.Left
+hint.Text = "WASD • Space вверх • Ctrl вниз"
+hint.TextColor3 = Color3.fromRGB(170, 170, 170)
+hint.Parent = mainWin
+
+local list = Instance.new("Frame")
+list.BackgroundTransparency = 1
+list.Position = UDim2.new(0, 14, 0, 80)
+list.Size = UDim2.new(1, -28, 1, -94)
+list.Parent = mainWin
+
+local mainLayout = Instance.new("UIListLayout")
+mainLayout.Padding = UDim.new(0, 10)
+mainLayout.Parent = list
+
+-- Buttons
+local stoneBtn  = makeBtn("STONE MODE: OFF")
+local flightBtn = makeBtn("FLIGHT: OFF")
+local noclipBtn = makeBtn("NOCLIP: OFF")
+local espBtn    = makeBtn("ESP: OFF")
+local tpBtn     = makeBtn("TELEPORT")
+local speedBtn  = makeBtn("SPEED x3: OFF")
+local jumpBtn   = makeBtn("SUPER JUMP: OFF")
+
+stoneBtn.Parent = list
+flightBtn.Parent = list
+noclipBtn.Parent = list
+espBtn.Parent = list
+tpBtn.Parent = list
+speedBtn.Parent = list
+jumpBtn.Parent = list
+
+-- drag main window
+do
+	local dragging = false
+	local dragStart, startPos
+
+	local function clamp()
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		local vp = cam.ViewportSize
+		local margin = 6
+		local x = mainWin.Position.X.Offset
+		local y = mainWin.Position.Y.Offset
+		local ww = mainWin.AbsoluteSize.X
+		local wh = mainWin.AbsoluteSize.Y
+		x = math.clamp(x, margin, vp.X - ww - margin)
+		y = math.clamp(y, margin, vp.Y - wh - margin)
+		mainWin.Position = UDim2.new(0, x, 0, y)
+	end
+
+	topBar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = mainWin.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					clamp()
+				end
+			end)
+		end
+	end)
+
+	UIS.InputChanged:Connect(function(input)
+		if not dragging then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch then
+			local delta = input.Position - dragStart
+			mainWin.Position = UDim2.new(0, startPos.X.Offset + delta.X, 0, startPos.Y.Offset + delta.Y)
+			clamp()
+		end
+	end)
+
+	task.defer(clamp)
+end
+
+-- open/close main
+floatBtn.MouseButton1Click:Connect(function()
+	mainWin.Visible = not mainWin.Visible
+end)
+mainClose.MouseButton1Click:Connect(function()
+	mainWin.Visible = false
+end)
+
+-- ===== Teleport window =====
+local tpWin = makeWindow(
+	"TeleportWindow",
+	UDim2.new(0, 340, 0, 420),
+	UDim2.new(0.5, 240, 0.5, -210),
+	"Teleport"
+)
+
+local tpHint = Instance.new("TextLabel")
+tpHint.BackgroundTransparency = 1
+tpHint.Position = UDim2.new(0, 14, 0, 50)
+tpHint.Size = UDim2.new(1, -28, 0, 18)
+tpHint.Font = Enum.Font.Gotham
+tpHint.TextSize = 12
+tpHint.TextXAlignment = Enum.TextXAlignment.Left
+tpHint.Text = "Нажми на ник — телепорт к игроку"
+tpHint.TextColor3 = Color3.fromRGB(170, 170, 170)
+tpHint.Parent = tpWin
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Position = UDim2.new(0, 14, 0, 76)
+scroll.Size = UDim2.new(1, -28, 1, -90)
+scroll.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 6
+scroll.CanvasSize = UDim2.new(0,0,0,0)
+scroll.Parent = tpWin
+round(scroll, 12)
+
+local sLayout = Instance.new("UIListLayout")
+sLayout.Padding = UDim.new(0, 8)
+sLayout.Parent = scroll
+
+local function rebuildPlayerList()
+	for _, child in ipairs(scroll:GetChildren()) do
+		if child:IsA("TextButton") then child:Destroy() end
+	end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(1, 0, 0, 40)
+		b.BackgroundColor3 = Color3.fromRGB(38, 38, 38)
+		b.BorderSizePixel = 0
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 14
+		b.TextColor3 = Color3.fromRGB(235, 235, 235)
+		b.Text = plr.Name
+		b.Parent = scroll
+		round(b, 10)
+
+		b.MouseButton1Click:Connect(function()
+			if _G.FunnyHub_StoneOff then _G.FunnyHub_StoneOff() end
+			safeTeleportToPlayer(plr)
+		end)
+	end
+
+	task.wait()
+	local totalHeight = 0
+	for _, child in ipairs(scroll:GetChildren()) do
+		if child:IsA("TextButton") then
+			totalHeight += child.AbsoluteSize.Y + 8
+		end
+	end
+	scroll.CanvasSize = UDim2.new(0, 0, 0, math.max(totalHeight, scroll.AbsoluteSize.Y))
+end
+
+tpBtn.MouseButton1Click:Connect(function()
+	tpWin.Visible = not tpWin.Visible
+	if tpWin.Visible then rebuildPlayerList() end
+end)
+Players.PlayerAdded:Connect(function() if tpWin.Visible then rebuildPlayerList() end end)
+Players.PlayerRemoving:Connect(function() if tpWin.Visible then rebuildPlayerList() end end)
+
+-- ===== Inputs (flight) =====
+local keys = {W=false,A=false,S=false,D=false,Up=false,Down=false}
+UIS.InputBegan:Connect(function(input, gp)
+	if gp then return end
+	if input.KeyCode == Enum.KeyCode.W then keys.W=true end
+	if input.KeyCode == Enum.KeyCode.A then keys.A=true end
+	if input.KeyCode == Enum.KeyCode.S then keys.S=true end
+	if input.KeyCode == Enum.KeyCode.D then keys.D=true end
+	if input.KeyCode == Enum.KeyCode.Space then keys.Up=true end
+	if input.KeyCode == Enum.KeyCode.LeftControl then keys.Down=true end
+end)
+UIS.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.W then keys.W=false end
+	if input.KeyCode == Enum.KeyCode.A then keys.A=false end
+	if input.KeyCode == Enum.KeyCode.S then keys.S=false end
+	if input.KeyCode == Enum.KeyCode.D then keys.D=false end
+	if input.KeyCode == Enum.KeyCode.Space then keys.Up=false end
+	if input.KeyCode == Enum.KeyCode.LeftControl then keys.Down=false end
+end)
+
+-- ===== Speed / Jump =====
+local speedOn = false
+local jumpOn = false
+local DEFAULT_WS = 16
+local SPEED_WS = 48
+local DEFAULT_JP = 50
+local SUPER_JP = 90
+
+local function applyHumanoidStats()
+	local _, hum = getHumHRP()
+	hum.WalkSpeed = speedOn and SPEED_WS or DEFAULT_WS
+	if hum.UseJumpPower ~= nil then hum.UseJumpPower = true end
+	hum.JumpPower = jumpOn and SUPER_JP or DEFAULT_JP
+end
+
+speedBtn.MouseButton1Click:Connect(function()
+	speedOn = not speedOn
+	speedBtn.Text = speedOn and ("SPEED x3: ON ("..SPEED_WS..")") or "SPEED x3: OFF"
+	applyHumanoidStats()
+end)
+
+jumpBtn.MouseButton1Click:Connect(function()
+	jumpOn = not jumpOn
+	jumpBtn.Text = jumpOn and ("SUPER JUMP: ON ("..SUPER_JP..")") or "SUPER JUMP: OFF"
+	applyHumanoidStats()
+end)
+
+-- ===== NOCLIP =====
+local noclip = false
+local noclipConn
+local function noclipOn()
+	noclip = true
+	noclipBtn.Text = "NOCLIP: ON"
+	if noclipConn then noclipConn:Disconnect() end
+	noclipConn = RunService.Stepped:Connect(function()
+		local ch = player.Character
+		if not ch then return end
+		forParts(ch, function(p) p.CanCollide = false end)
+	end)
+end
+local function noclipOff()
+	noclip = false
+	noclipBtn.Text = "NOCLIP: OFF"
+	if noclipConn then noclipConn:Disconnect() noclipConn=nil end
+	local ch = player.Character
+	if ch then forParts(ch, function(p) p.CanCollide = true end) end
+end
+noclipBtn.MouseButton1Click:Connect(function()
+	if noclip then noclipOff() else noclipOn() end
+end)
+
+-- ===== STONE MODE =====
+local stone = false
+local stoneSnap
+local lockCF
+local stoneConn
+
+local function stoneOff()
+	if not stone then return end
+	local ch, hum, hrp = getHumHRP()
+	stone = false
+	stoneBtn.Text = "STONE MODE: OFF"
+	mainTitle.Text = "Funny Hub"
+
+	if stoneConn then stoneConn:Disconnect() stoneConn=nil end
+	lockCF = nil
+
+	restoreCharacter(stoneSnap)
+	stoneSnap = nil
+
+	hum.PlatformStand = false
+	hum.AutoRotate = true
+
+	if noclip then forParts(ch, function(p) p.CanCollide=false end) end
+	applyHumanoidStats()
+
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+end
+
+local function stoneOn()
+	if _G.FunnyHub_FlightOff then _G.FunnyHub_FlightOff() end
+
+	local ch, hum, hrp = getHumHRP()
+	stone = true
+	stoneBtn.Text = "STONE MODE: ON"
+	mainTitle.Text = "Funny Hub • STONE 🪨"
+
+	stoneSnap = snapshotCharacter(ch)
+	lockCF = hrp.CFrame
+
+	hum.PlatformStand = true
+	hum.AutoRotate = false
+
+	forParts(ch, function(p)
+		p.CanCollide = false
+		p.Anchored = true
+	end)
+
+	if stoneConn then stoneConn:Disconnect() end
+	stoneConn = RunService.RenderStepped:Connect(function()
+		if not stone then return end
+		local _, _, hrp2 = getHumHRP()
+		if hrp2 and lockCF then
+			hrp2.CFrame = lockCF
+			hrp2.AssemblyLinearVelocity = Vector3.zero
+			hrp2.AssemblyAngularVelocity = Vector3.zero
+		end
+	end)
+end
+
+stoneBtn.MouseButton1Click:Connect(function()
+	if stone then stoneOff() else stoneOn() end
+end)
+_G.FunnyHub_StoneOff = stoneOff
+
+-- ===== STABLE FLIGHT =====
+local flying = false
+local flightSnap
+local att, alignPos, alignOri
+local currentPos
+local flightConn
+
+local function flightOff()
+	if not flying then return end
+	local ch, hum, hrp = getHumHRP()
+	flying = false
+	flightBtn.Text = "FLIGHT: OFF"
+	mainTitle.Text = "Funny Hub"
+
+	if flightConn then flightConn:Disconnect() flightConn=nil end
+	if alignPos then alignPos:Destroy() alignPos=nil end
+	if alignOri then alignOri:Destroy() alignOri=nil end
+	if att then att:Destroy() att=nil end
+
+	restoreCharacter(flightSnap)
+	flightSnap = nil
+
+	if noclip then forParts(ch, function(p) p.CanCollide=false end) end
+	applyHumanoidStats()
+
+	hum.PlatformStand = false
+	hum.AutoRotate = true
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+end
+
+local function flightOn()
+	stoneOff()
+
+	local ch, hum, hrp = getHumHRP()
+	flying = true
+	flightBtn.Text = "FLIGHT: ON"
+	mainTitle.Text = "Funny Hub • FLIGHT ✈️"
+
+	flightSnap = snapshotCharacter(ch)
+
+	-- less shaking:
+	forParts(ch, function(p) p.CanCollide = false end)
+
+	hum.PlatformStand = true
+	hum.AutoRotate = false
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+
+	att = Instance.new("Attachment")
+	att.Parent = hrp
+
+	alignPos = Instance.new("AlignPosition")
+	alignPos.Attachment0 = att
+	alignPos.Mode = Enum.PositionAlignmentMode.OneAttachment
+	alignPos.RigidityEnabled = true
+	alignPos.MaxForce = 1e6
+	alignPos.Responsiveness = 200
+	alignPos.Parent = hrp
+
+	alignOri = Instance.new("AlignOrientation")
+	alignOri.Attachment0 = att
+	alignOri.RigidityEnabled = true
+	alignOri.MaxTorque = 1e6
+	alignOri.Responsiveness = 200
+	alignOri.Parent = hrp
+
+	currentPos = hrp.Position
+	alignPos.Position = currentPos
+
+	local step = 0.95 -- speed
+
+	if flightConn then flightConn:Disconnect() end
+	flightConn = RunService.RenderStepped:Connect(function()
+		if not flying then return end
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+
+		alignOri.CFrame = CFrame.lookAt(currentPos, currentPos + cam.CFrame.LookVector)
+
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+
+		local move = Vector3.zero
+		if keys.W then move += cam.CFrame.LookVector end
+		if keys.S then move -= cam.CFrame.LookVector end
+		if keys.A then move -= cam.CFrame.RightVector end
+		if keys.D then move += cam.CFrame.RightVector end
+		if keys.Up then move += Vector3.yAxis end
+		if keys.Down then move -= Vector3.yAxis end
+
+		if move.Magnitude > 0 then
+			currentPos += move.Unit * step
+		end
+
+		alignPos.Position = currentPos
+	end)
+end
+
+flightBtn.MouseButton1Click:Connect(function()
+	if flying then flightOff() else flightOn() end
+end)
+_G.FunnyHub_FlightOff = flightOff
+
+-- ===== ESP (Highlight rainbow) =====
+local esp = false
+local espConn
+local highlights = {} -- [Player] = Highlight
+
+local function ensureHighlightFor(plr)
+	if plr == player then return end
+	local ch = plr.Character
+	if not ch then return end
+
+	local h = highlights[plr]
+	if h and h.Parent then
+		h.Adornee = ch
+		return
+	end
+
+	h = Instance.new("Highlight")
+	h.Name = "FunnyHub_ESP"
+	h.Adornee = ch
+	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	h.FillTransparency = 0.45
+	h.OutlineTransparency = 0.0
+	h.Parent = gui
+	highlights[plr] = h
+end
+
+local function removeHighlightFor(plr)
+	local h = highlights[plr]
+	if h then
+		h:Destroy()
+		highlights[plr] = nil
+	end
+end
+
+local function espOn()
+	esp = true
+	espBtn.Text = "ESP: ON"
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		ensureHighlightFor(plr)
+	end
+
+	if espConn then espConn:Disconnect() end
+	espConn = RunService.RenderStepped:Connect(function()
+		if not esp then return end
+		local t = time()
+
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= player then
+				ensureHighlightFor(plr)
+				local h = highlights[plr]
+				if h then
+					-- smooth rainbow using HSV
+					local offset = (plr.UserId % 1000) / 1000
+					local hue = (t * 0.12 + offset) % 1
+					local fill = Color3.fromHSV(hue, 1, 1)
+					local outline = Color3.fromHSV(hue, 1, 0.35) -- darker outline
+					h.FillColor = fill
+					h.OutlineColor = outline
+				end
+			end
+		end
+	end)
+end
+
+local function espOff()
+	esp = false
+	espBtn.Text = "ESP: OFF"
+	if espConn then espConn:Disconnect() espConn=nil end
+	for plr,_ in pairs(highlights) do
+		removeHighlightFor(plr)
+	end
+end
+
+espBtn.MouseButton1Click:Connect(function()
+	if esp then espOff() else espOn() end
+end)
+
+Players.PlayerAdded:Connect(function(plr)
+	if not esp then return end
+	plr.CharacterAdded:Connect(function()
+		task.wait(0.2)
+		ensureHighlightFor(plr)
+	end)
+end)
+
+Players.PlayerRemoving:Connect(function(plr)
+	removeHighlightFor(plr)
+end)
+
+-- ===== Respawn safety =====
+player.CharacterAdded:Connect(function()
+	task.wait(0.2)
+	applyHumanoidStats()
+	if noclip then noclipOn() end
+	if tpWin.Visible then rebuildPlayerList() end
+end)
+
+-- initial
+applyHumanoidStats()
+warn("[FunnyHub] Loaded ✅")
